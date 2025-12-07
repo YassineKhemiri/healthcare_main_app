@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HealthMind Analyzer</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8f9fa; }
+        .container { max-width: 1200px; }
+        .chart-container { height: 400px; margin-bottom: 20px; }
+        #results { margin-top: 20px; }
+        .card { margin-bottom: 20px; }
+        table { font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <div class="container mt-5">
+        <h1 class="text-center mb-4">HealthMind Data Analyzer</h1>
+        <div class="card">
+            <div class="card-body">
+                <h5>Upload CSV File (or use default)</h5>
+                <input type="file" id="fileInput" class="form-control mb-3">
+                <button onclick="uploadFile()" class="btn btn-primary">Upload</button>
+                <button onclick="runAnalysis('load_preview')" class="btn btn-secondary ms-2">Load & Preview</button>
+                <button onclick="runAnalysis('missing_values')" class="btn btn-secondary ms-2">Missing Values</button>
+                <button onclick="runAnalysis('descriptive_stats')" class="btn btn-secondary ms-2">Descriptive Stats</button>
+                <button onclick="runAnalysis('distributions')" class="btn btn-secondary ms-2">Distributions</button>
+                <button onclick="runAnalysis('boxplots')" class="btn btn-secondary ms-2">Boxplots</button>
+                <button onclick="runAnalysis('risk_distribution')" class="btn btn-secondary ms-2">Risk Distribution</button>
+                <button onclick="runAnalysis('quartiles_iqr')" class="btn btn-secondary ms-2">Quartiles/IQR</button>
+                <button onclick="runAnalysis('clean')" class="btn btn-secondary ms-2">Clean Data</button>
+                <button onclick="runAnalysis('correlations')" class="btn btn-secondary ms-2">Correlations</button>
+                <button onclick="runAnalysis('preprocess')" class="btn btn-secondary ms-2">Preprocess</button>
+                <button onclick="runAnalysis('pca')" class="btn btn-secondary ms-2">PCA (80%)</button>
+                <button onclick="runAnalysis('kmeans')" class="btn btn-secondary ms-2">KMeans</button>
+                <button onclick="runAnalysis('profile_clusters')" class="btn btn-secondary ms-2">Profile Clusters</button>
+            </div>
+        </div>
+        <div id="results" class="row"></div>
+    </div>
+
+    <script>
+    let filePath = '';
+    let preprocessedPath = '';
+    let kmeansLabels = [];
+
+    async function uploadFile() {
+        const fileInput = document.getElementById('fileInput');
+        if (!fileInput.files.length) {
+            alert('Please select a file first!');
+            return;
+        }
+        const formData = new FormData();
+        formData.append('file', fileInput.files[0]);
+
+        const response = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await response.json();
+
+        if (data.error) {
+            alert('Error: ' + data.error);
+        } else {
+            filePath = data.file_path;
+            alert('Uploaded successfully!\nFile ready: ' + filePath);
+        }
+    }
+
+    async function runAnalysis(endpoint) {
+        if (!filePath && !['load_preview'].includes(endpoint)) {
+            alert('Please upload a file first or click "Load & Preview"');
+            return;
+        }
+
+        let body = { file_path: filePath };
+        if (['pca', 'kmeans'].includes(endpoint)) {
+            if (!preprocessedPath) {
+                alert('Please run "Preprocess" first!');
+                return;
+            }
+            body.preprocessed_path = preprocessedPath;
+        }
+        if (endpoint === 'profile_clusters') {
+            if (kmeansLabels.length === 0) {
+                alert('Please run "KMeans" first!');
+                return;
+            }
+            body.labels = kmeansLabels;
+        }
+
+        const response = await fetch(`/${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+
+        const data = await response.json();
+        displayResults(endpoint, data);
+    }
+
+    function displayResults(endpoint, data) {
+        const resultsDiv = document.getElementById('results');
+        resultsDiv.innerHTML = ''; // Clear previous results
+
+        const card = document.createElement('div');
+        card.className = 'card mb-4';
+        const cardBody = document.createElement('div');
+        cardBody.className = 'card-body';
+
+        const title = document.createElement('h4');
+        title.className = 'card-title';
+        title.textContent = endpoint.replace(/_/g, ' ').toUpperCase();
+        cardBody.appendChild(title);
+
+        // 1. Load & Preview
+        if (endpoint === 'load_preview') {
+            cardBody.innerHTML += `
+                <p><strong>Shape:</strong> ${data.shape[0]} rows × ${data.shape[1]} columns</p>
+                <h5>First 5 rows:</h5>
+                <div class="table-responsive"><table class="table table-sm table-bordered">
+                    <thead><tr>${Object.keys(data.head[0]).map(k => `<th>${k}</th>`).join('')}</tr></thead>
+                    <tbody>${data.head.map(row => `<tr>${Object.values(row).map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</tbody>
+                </table></div>
+                <p><strong>Data types:</strong> ${JSON.stringify(data.dtypes)}</p>
+            `;
+        }
+
+        // 2. Missing Values
+        else if (endpoint === 'missing_values' && data.length > 0) {
+            const table = document.createElement('table');
+            table.className = 'table table-striped';
+            table.innerHTML = `<thead><tr><th>Column</th><th>Missing Count</th><th>% Missing</th></tr></thead><tbody>
+                ${data.map(row => `<tr><td>${row.Column || row.variable}</td><td>${row.Missing_Count}</td><td>${row.Missing_Pct.toFixed(2)}%</td></tr>`).join('')}
+            </tbody>`;
+            cardBody.appendChild(table);
+        }
+
+        // 3. Clean Data
+        else if (endpoint === 'clean') {
+            cardBody.innerHTML += `
+                <div class="alert alert-success">
+                    <strong>Success!</strong> Cleaned data saved!<br>
+                    Path: <code>${data.cleaned_path}</code><br>
+                    Duplicates removed: ${data.summary.duplicates_removed}<br>
+                    Total missing values left: ${data.summary.remaining_missing}
+                </div>`;
+            filePath = data.cleaned_path; // Important: now use cleaned file
+        }
+
+        // 4. Correlations
+        else if (endpoint === 'correlations') {
+            const pearson = data.pearson;
+            const cols = Object.keys(pearson);
+            const table = document.createElement('table');
+            table.className = 'table table-sm table-hover';
+            let header = '<thead><tr><th></th>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr></thead>';
+            let rows = cols.map(row => {
+                return `<tr><th>${row}</th>` + cols.map(col => {
+                    let val = pearson[row][col];
+                    return `<td style="background-color: ${val > 0.8 ? 'rgba(255,0,0,0.3)' : val < -0.8 ? 'rgba(0,255,0,0.3)' : ''}">${val.toFixed(2)}</td>`;
+                }).join('') + '</tr>';
+            }).join('');
+            table.innerHTML = header + '<tbody>' + rows + '</tbody>';
+            cardBody.appendChild(table);
+        }
+
+        // 5. Preprocess
+        else if (endpoint === 'preprocess') {
+            cardBody.innerHTML += `
+                <div class="alert alert-info">
+                    <strong>Preprocessing Complete!</strong><br>
+                    Preprocessed matrix saved as: <code>${data.preprocessed_path}</code><br>
+                    Features after OneHot: ${data.feature_names.length}
+                </div>`;
+            preprocessedPath = data.preprocessed_path;
+        }
+
+        // 6. PCA
+        else if (endpoint === 'pca') {
+            cardBody.innerHTML += `<p><strong>Components needed for ≥80% variance:</strong> ${data.n_components}</p>`;
+            const canvas = document.createElement('canvas');
+            canvas.height = 400;
+            cardBody.appendChild(canvas);
+            new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: Array.from({length: data.explained_variance.length}, (_, i) => `PC${i+1}`),
+                    datasets: [{ label: 'Explained Variance Ratio', data: data.explained_variance, backgroundColor: 'rgba(54, 162, 235,0.7)' }]
+                },
+                options: { responsive: true, scales: { y: { beginAtZero: true, max: 0.5 } } }
+            });
+        }
+
+        // 7. KMeans
+        else if (endpoint === 'kmeans') {
+            cardBody.innerHTML += `<p><strong>Optimal number of clusters (Silhouette):</strong> ${data.best_k}</p>`;
+            const row = document.createElement('div');
+            row.className = 'row';
+            ['Elbow (Inertia)', 'Silhouette Score'].forEach((title, i) => {
+                const col = document.createElement('div');
+                col.className = 'col-6';
+                const canvas = document.createElement('canvas');
+                col.appendChild(canvas);
+                row.appendChild(col);
+                new Chart(canvas, {
+                    type: 'line',
+                    data: {
+                        labels: data.k_range,
+                        datasets: [{
+                            label: title,
+                            data: i === 0 ? data.inertias : data.silhouette_scores,
+                            borderColor: i === 0 ? 'rgb(255,99,132)' : 'rgb(75,192,192)',
+                            tension: 0.3
+                        }]
+                    },
+                    options: { responsive: true }
+                });
+            });
+            cardBody.appendChild(row);
+            kmeansLabels = data.labels;
+        }
+
+        // 8. Profile Clusters
+        else if (endpoint === 'profile_clusters') {
+            cardBody.innerHTML += '<h5>Cluster Sizes</h5>';
+            const sizeTable = document.createElement('table');
+            sizeTable.className = 'table table-sm';
+            sizeTable.innerHTML = `<thead><tr><th>Cluster</th><th>Size</th></tr></thead><tbody>
+                ${Object.entries(data.cluster_sizes).map(([k,v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}
+            </tbody>`;
+            cardBody.appendChild(sizeTable);
+
+            cardBody.innerHTML += '<h5 class="mt-4">Average Profile per Cluster</h5>';
+            const profileTable = document.createElement('table');
+            profileTable.className = 'table table-bordered';
+            const headers = Object.keys(data.numerical_profiles[0]);
+            profileTable.innerHTML = `<thead><tr><th>Cluster</th>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+                ${data.numerical_profiles.map((row, i) => `<tr><td><strong>Cluster ${i}</strong></td>${headers.map(h => `<td>${row[h].toFixed(3)}</td>`).join('')}</tr>`).join('')}
+            </tbody>`;
+            cardBody.appendChild(profileTable);
+        }
+
+        // Default: just show raw JSON (for any new endpoint)
+        else {
+            const pre = document.createElement('pre');
+            pre.textContent = JSON.stringify(data, null, 2);
+            cardBody.appendChild(pre);
+        }
+
+        card.appendChild(cardBody);
+        resultsDiv.appendChild(card);
+    }
+</script>
+</body>
+</html>
